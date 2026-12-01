@@ -51,7 +51,7 @@ select{background:var(--in);border:1px solid var(--bd);border-radius:8px;padding
 <button class="sec" id="add" style="width:100%">＋ 新增一段</button>
 <div class="mut" id="tot" style="margin-top:8px"></div></div>
 <div class="card"><div class="set"><b>鈴聲庫</b><button class="sec" id="fadd" style="flex:none;padding:8px 12px">＋ 加入音檔</button></div><input type="file" id="file" accept="audio/*,.m4a,.m4r,.mp3,.aac,.wav,.caf" multiple hidden><div id="lib" class="mut"></div><div id="lmsg" class="mut" style="margin-top:6px;color:var(--ac)"></div><div class="mut" style="margin-top:6px">可一次多選。加入後，在每一段的鈴聲選單裡選「♪」開頭的音檔。</div></div>
-<div class="mut" style="margin-top:4px">每一段可分別設定「時間到後」與鈴聲，最後一段一定要按停止。請關閉手機側邊靜音鍵；計時時螢幕會保持常亮。iPhone 網頁不支援震動。</div></div>
+<div class="mut" style="margin-top:4px">每一段可分別設定「時間到後」與鈴聲，最後一段若選「時間到自動下一段」，響鈴到設定秒數後會自動結束；若選「按停止才下一段」，則要按「完成，停止」。請關閉手機側邊靜音鍵；計時時螢幕會保持常亮。iPhone 網頁不支援震動。</div></div>
 <div id="run" hidden>
 <div class="mut" id="idx"></div><h1 id="nm" style="font-size:30px"></h1>
 <div id="t">00:00</div><div id="bar"><i></i></div>
@@ -107,8 +107,10 @@ $("#file").onchange=async e=>{const fl=[...e.target.files];if(!fl.length){lmsg("
  for(const f of fl){try{const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6),buf=await f.arrayBuffer(),name=f.name.replace(/\.[^.]+$/,"");if(!buf.byteLength)throw new Error("檔案是空的，可能尚未從 iCloud 下載");try{await tx("readwrite",s=>s.put({id,name,buf}))}catch(er){MEM[id]={id,name,buf};mem=(er&&er.name)||"錯誤"}n++}catch(er){bad.push(f.name+"（"+((er&&er.message)||er)+"）")}}
  e.target.value="";await loadLib();lmsg((n?"已加入 "+n+" 個音檔。":"")+(mem?"此環境無法永久儲存（"+mem+"），目前只暫存，關閉 App 後需重新加入。":"")+(bad.length?"失敗："+bad.join("；"):""))};
 function getBuf(id){return BUF[id]?Promise.resolve(BUF[id]):(MEM[id]?Promise.resolve(MEM[id]):tx("readonly",s=>s.get(id))).then(r=>r&&ctx.decodeAudioData(r.buf.slice(0))).then(b=>{if(b)BUF[id]=b;return b})}
-function playF(id){if(fs||busy)return;busy=true;const t=tok;getBuf(id).then(b=>{busy=false;if(t!==tok)return;if(!b){play("bell");return}const s=ctx.createBufferSource();s.buffer=b;s.connect(A&&!A.paused?dest:ctx.destination);s.onended=()=>{if(fs===s)fs=null};fs=s;s.start()}).catch(()=>{busy=false;lmsg("這個音檔無法播放，已改用內建鈴聲");play("bell")})}
-function stopFs(){tok++;busy=false;try{fs&&fs.stop()}catch(e){}fs=null}
+function playF(id){if(fs||busy)return;busy=true;const t=tok;getBuf(id).then(b=>{busy=false;if(t!==tok)return;if(!b){play("bell");return}const s=ctx.createBufferSource(),g=ctx.createGain();s.buffer=b;s.connect(g);g.connect(A&&!A.paused?dest:ctx.destination);s._g=g;s.onended=()=>{try{s.disconnect()}catch(e){}try{g.disconnect()}catch(e){}if(fs===s)fs=null};fs=s;s.start()}).catch(()=>{busy=false;lmsg("這個音檔無法播放，已改用內建鈴聲");play("bell")})}
+function stopFs(){tok++;busy=false;const s=fs;fs=null;if(!s)return;const g=s._g;
+ try{const n=ctx.currentTime;g.gain.cancelScheduledValues(n);g.gain.setValueAtTime(g.gain.value,n);g.gain.linearRampToValueAtTime(0,n+.12);s.stop(n+.14)}catch(e){try{s.stop()}catch(e2){}}
+ setTimeout(()=>{try{s.disconnect()}catch(e){}try{g&&g.disconnect()}catch(e){}},400)}
 function ac(){if(!ctx){ctx=new(window.AudioContext||window.webkitAudioContext)();dest=ctx.createMediaStreamDestination();A=new Audio();A.srcObject=dest.stream;A.setAttribute("playsinline","")}ctx.resume();A.play().catch(()=>{})}
 
 function tone(f,t,d,ty="sine",v=.4){const o=ctx.createOscillator(),g=ctx.createGain();o.type=ty;o.frequency.value=f;o.connect(g);g.connect(A&&!A.paused?dest:ctx.destination);const n=ctx.currentTime+t;g.gain.setValueAtTime(0,n);g.gain.linearRampToValueAtTime(v,n+.02);g.gain.exponentialRampToValueAtTime(.001,n+d);o.start(n);o.stop(n+d+.05)}
@@ -129,7 +131,7 @@ function begin(i){clearInterval(R.t);clearInterval(R.a);R.i=i;R.len=dur(R.segs[i
  $("#b1").hidden=false;$("#b2").hidden=true;$("#t").classList.remove("ring");$("#pz").textContent="暫停";
  R.t=setInterval(tick,250);tick()}
 function tick(){if(!R)return;
- if(R.ring){if(R.segs[R.i].o=="auto"&&R.i<R.segs.length-1&&Date.now()-R.ringAt>Math.max(1,R.segs[R.i].r||3)*1000)next();return}
+ if(R.ring){if(R.segs[R.i].o=="auto"&&Date.now()-R.ringAt>Math.max(1,R.segs[R.i].r||3)*1000)next();return}
  if(R.pz)return;
  const left=R.end-Date.now();if(left<=0){ring();return}draw(left)}
 function draw(left){const s=Math.ceil(left/1000);$("#t").textContent=fmt(s);$("#bar i").style.width=(100*(1-left/1000/R.len))+"%"}
